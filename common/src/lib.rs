@@ -1,7 +1,7 @@
 //! Code shared by the WinRust programs: the language switch (`t!`, `tf!`, `lang!`, `en!`), the NTFS MFT reader, Win+D.
 //! Use it with `#[macro_use] extern crate winrust_common;` at the crate root.
 //!
-//! The language of %ProgramData%\WinRust\lang.txt ("en", "ru", "ja", "pt" or "zh", written by the language list in the
+//! The language of `data\lang.txt` ("en", "ru", "ja", "pt" or "zh", written by the language list in the
 //! installer and in rust-settings); until one is picked, the Windows display language (English if untranslated).
 //! Every program follows a switch live: the file is read again at most once a second, and the switch broadcasts the
 //! "style changed" message (`style::msg()`, which makes windows repaint and re-read it at once).
@@ -55,7 +55,7 @@ pub fn reveal(path: &str) {
     };
 }
 
-/// The UI languages. The Windows display language by default (English if untranslated); the choice lives in %ProgramData%\WinRust\lang.txt.
+/// The UI languages. The Windows display language by default (English if untranslated); the choice lives in `data\lang.txt`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     En,
@@ -105,8 +105,32 @@ impl Lang {
 static LANG: AtomicU8 = AtomicU8::new(u8::MAX); // MAX = not read yet, else a `Lang`
 static LANG_AT: AtomicU64 = AtomicU64::new(0); // when lang.txt was last read, ms since 1970
 
+/// Portable data folder, shared by every WinRust program: `<install root>\WinRust\data`.
+/// The launcher lives in `<root>\WinRust\`, each plugin in its own `<root>\<plugin>\` folder, so "next to
+/// this exe" would give every program its own folder and they would never share lang/style. Resolve the
+/// shared folder instead: an exe inside `WinRust\` uses its own `data\`; an exe in a sibling plugin folder
+/// uses `<root>\WinRust\data` when that folder exists; anything else (a single exe copied elsewhere, the
+/// trial run from a temporary folder, a dev build) uses `<exe dir>\data`.
+pub fn data_dir() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("WinRust")) {
+        return Some(dir.join("data"));
+    }
+    if let Some(root) = dir.parent() {
+        if root.join("WinRust").is_dir() {
+            return Some(root.join("WinRust").join("data"));
+        }
+    }
+    Some(dir.join("data"))
+}
+
+/// One shared config file in the portable data folder (`data\lang.txt`, `data\style.txt`, ...).
+pub fn shared_file(name: &str) -> Option<PathBuf> {
+    data_dir().map(|d| d.join(name))
+}
+
 fn file() -> Option<PathBuf> {
-    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("WinRust").join("lang.txt"))
+    shared_file("lang.txt")
 }
 
 /// The current language at run time. In code that has unit tests use `lang!()` instead: it is always Russian under `cargo test`.
@@ -167,7 +191,7 @@ pub fn reload_lang() {
 }
 
 /// Switches this process, writes the choice and tells every WinRust window to repaint in it.
-/// False: the file could not be written (an unelevated installer, a user without rights on %ProgramData%), so the
+/// False: the file could not be written (an unelevated installer, a user without rights on the data folder), so the
 /// other programs keep their language; the caller can say so instead of promising a restart that changes nothing.
 pub fn set_lang(l: Lang) -> bool {
     LANG.store(l as u8, Relaxed);
@@ -298,5 +322,14 @@ mod tests {
         assert_eq!(Lang::parse("ru"), Lang::Ru);
         assert_eq!(Lang::parse("x"), Lang::En);
         assert_eq!(Lang::Pt.next(), Lang::Zh);
+    }
+
+    #[test]
+    fn portable_data_dir() {
+        // Shared by every program: always a folder named `data`, with the config files inside it.
+        let d = super::data_dir().expect("current_exe has a parent");
+        assert_eq!(d.file_name().unwrap(), "data");
+        assert_eq!(super::shared_file("lang.txt").unwrap(), d.join("lang.txt"));
+        assert_eq!(super::shared_file("style.txt").unwrap(), d.join("style.txt"));
     }
 }

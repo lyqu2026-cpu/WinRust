@@ -364,11 +364,11 @@ unsafe fn choose(hwnd: HWND, op: Op, i: usize) {
                         )
                     } else {
                         t!(
-                            "Язык переключён только в этом окне: %ProgramData%\\WinRust\\lang.txt защищён от записи. Запустите установщик от имени администратора, чтобы он применился везде.",
-                            "Only this window switched: %ProgramData%\\WinRust\\lang.txt could not be written. Run the installer as administrator to apply the language everywhere.",
-                            ja: "このウィンドウだけが切り替わりました: %ProgramData%\\WinRust\\lang.txt に書き込めません。すべてに反映するにはインストーラーを管理者として実行してください。",
-                            pt: "Somente esta janela mudou: não foi possível gravar %ProgramData%\\WinRust\\lang.txt. Execute o instalador como administrador para aplicar o idioma em todos.",
-                            zh: "只有这个窗口切换了：无法写入 %ProgramData%\\WinRust\\lang.txt。请以管理员身份运行安装程序，才能让所有程序都生效。"
+                            "Язык переключён только в этом окне: data\\lang.txt защищён от записи. Запустите установщик от имени администратора, чтобы он применился везде.",
+                            "Only this window switched: data\\lang.txt could not be written. Run the installer as administrator to apply the language everywhere.",
+                            ja: "このウィンドウだけが切り替わりました: data\\lang.txt に書き込めません。すべてに反映するにはインストーラーを管理者として実行してください。",
+                            pt: "Somente esta janela mudou: não foi possível gravar data\\lang.txt. Execute o instalador como administrador para aplicar o idioma em todos.",
+                            zh: "只有这个窗口切换了：无法写入 data\\lang.txt。请以管理员身份运行安装程序，才能让所有程序都生效。"
                         )
                     }.to_string());
                 }
