@@ -1,0 +1,98 @@
+# Fork release: builds WinRust.exe and publishes a GitHub release with the
+# signed update manifest (WinRust.exe, manifest.txt, manifest.sig).
+# Mirrors scripts/release.ps1, but in CI instead of a local Windows box.
+#
+#   - manual: Actions -> release -> Run workflow. `create_release` off builds
+#     and uploads the files as a workflow artifact only (verification build);
+#     on creates the GitHub release v<version from Cargo.toml>.
+#   - tag: pushing a v* tag builds and releases it (the tag version must match
+#     Cargo.toml, so bump the version in a commit before tagging, like
+#     release.ps1 does).
+#
+# Signing needs the fork's own private key as the WINRUST_UPDATE_SIGNING_KEY
+# repository secret (the hex seed; see tools/winrust-sign). Without it the
+# build still uploads WinRust.exe + manifest.txt, but no manifest.sig is made
+# and no release is created: the auto-updater only trusts signed manifests.
+# Until src/update's BASE/KEY point at this fork, installed copies keep
+# checking upstream releases and would refuse a fork-signed manifest anyway.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create the GitHub release (off = build + artifacts only)'
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            plugins/rust-search
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $cargo = (Select-String -Pattern '^version = "([^"]+)"' Cargo.toml | Select-Object -First 1).Matches.Groups[1].Value
+          if ($cargo -notmatch '^\d+\.\d+\.\d+$') { throw "Cargo.toml version is not X.Y.Z: $cargo" }
+          $v = "v$cargo"
+          if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_name }}' -ne $v) {
+            throw "tag ${{ github.ref_name }} does not match Cargo.toml version $v: bump Cargo.toml in a commit before tagging"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "version $v"
+      - name: Build all (plugins, payload, installer)
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Test rust-search
+        run: cargo test
+        working-directory: plugins/rust-search
+      - name: Build winrust-sign
+        run: cargo build --release -p winrust-sign
+      - name: Stage release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory release-out -Force | Out-Null
+          Copy-Item target\release\plugin-launcher.exe release-out\WinRust.exe -Force
+          $sha = (Get-FileHash release-out\WinRust.exe -Algorithm SHA256).Hash.ToLower()
+          $lines = @('winrust-manifest 1', "version ${{ steps.version.outputs.version }}", "$sha WinRust.exe")
+          [IO.File]::WriteAllText('release-out\manifest.txt', ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+          Get-Content release-out\manifest.txt
+      - name: Sign manifest (fork key)
+        id: sign
+        shell: pwsh
+        env:
+          WINRUST_UPDATE_SIGNING_KEY: ${{ secrets.WINRUST_UPDATE_SIGNING_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINRUST_UPDATE_SIGNING_KEY)) {
+            Write-Host '::warning::No WINRUST_UPDATE_SIGNING_KEY secret: manifest.sig not made, no release will be created (the auto-updater only trusts signed manifests).'
+            'signed=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            exit 0
+          }
+          # winrust-sign reads the key from a file named by WINRUST_SIGNING_KEY (or
+          # %USERPROFILE%\.winrust\update-signing.key); the secret holds the hex seed.
+          $keyFile = Join-Path $env:RUNNER_TEMP 'update-signing.key'
+          [IO.File]::WriteAllText($keyFile, $env:WINRUST_UPDATE_SIGNING_KEY.Trim())
+          $env:WINRUST_SIGNING_KEY = $keyFile
+          & target\release\winrust-sign.exe sign release-out\manifest.txt release-out\manifest.sig
+          if ($LASTEXITCODE) { throw 'signing failed' }
+          Remove-Item $keyFile -Force
+          'signed=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinRust-${{ steps.version.outputs.version }}
+          path: release-out/
+      - name: Create GitHub release
+        if: ${{ steps.sign.outputs.signed == 'true' && (github.event_name == 'push' || inputs.create_release) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create ${{ steps.version.outputs.version }} release-out/WinRust.exe release-out/manifest.txt release-out/manifest.sig --title "WinRust ${{ steps.version.outputs.version }}" --generate-notes
