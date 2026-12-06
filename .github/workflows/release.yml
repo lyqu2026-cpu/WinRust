@@ -41,7 +41,11 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $cargo = (Select-String -Pattern '^version = "([^"]+)"' Cargo.toml | Select-Object -First 1).Matches.Groups[1].Value
+          # (Select-String).Matches.Groups[1] does not give the capture group:
+          # Matches is a collection, so index into it first via [regex]::Match.
+          $m = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"')
+          if (-not $m.Success) { throw 'Cargo.toml has no version = "..." line' }
+          $cargo = $m.Groups[1].Value
           if ($cargo -notmatch '^\d+\.\d+\.\d+$') { throw "Cargo.toml version is not X.Y.Z: $cargo" }
           $v = "v$cargo"
           if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_name }}' -ne $v) {
